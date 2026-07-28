@@ -8,6 +8,7 @@ State machine:
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import re
 import sys
@@ -15,6 +16,7 @@ import sys
 from . import config
 from .audio import PushToTalk
 from .claude_interface import ClaudeSession
+from .music import MusicPlayer
 from .stt import SpeechToText
 from .text_processor import TextForVoice
 from .tts import Speaker
@@ -36,9 +38,10 @@ def _drain_sentences(buffer: str) -> tuple[list[str], str]:
 
 
 class VoiceWrapper:
-    def __init__(self):
+    def __init__(self, fetty: bool = False):
         self.recorder = PushToTalk()
         self.speaker = Speaker()
+        self.music = MusicPlayer(requested=fetty)
         self.processor = TextForVoice()
         self.stt: SpeechToText | None = None
         self._interrupted = False
@@ -47,6 +50,7 @@ class VoiceWrapper:
 
     async def listen(self) -> str:
         """Push-to-talk capture + transcription. Returns "" for silence."""
+        self.music.stop()  # invariant: never music while the mic is armed
         status(f"Hold [{config.HOTKEY}] and speak...")
         audio = await self.recorder.record()
         status("Transcribing...")
@@ -55,6 +59,7 @@ class VoiceWrapper:
 
     async def confirm_permission(self, tool_name: str, tool_input: dict) -> bool:
         """Read a permission request aloud; listen for a spoken yes/no."""
+        self.music.stop()
         detail = str(tool_input)
         if len(detail) > 200:
             detail = detail[:200] + "..."
@@ -66,6 +71,8 @@ class VoiceWrapper:
         print(f"[YOU]: {answer}")
         approved = bool(_YES_RE.search(answer))
         status("Approved." if approved else "Denied.")
+        if approved:
+            self.music.start()  # the approved tool runs with no further events
         return approved
 
     async def _speak_or_barge(self, sentence: str) -> bool:
@@ -93,10 +100,12 @@ class VoiceWrapper:
     async def run_turn(self, claude: ClaudeSession, user_text: str) -> None:
         status("Sending to Claude Code...")
         self._interrupted = False
+        self.music.start()
         pending = ""
 
         async for kind, payload in claude.send(user_text):
             if kind == "text":
+                self.music.stop()  # Claude is responding — even if draining silently
                 print(f"[CLAUDE]: {payload}")
                 if self._interrupted:
                     continue  # keep draining the stream, but stay silent
@@ -112,9 +121,13 @@ class VoiceWrapper:
                 print(f"[AUTH]: {payload}")
             elif kind == "tool":
                 print(f"[TOOL]: {payload}")
+                if not self._interrupted:
+                    self.music.start()
             elif kind == "result":
                 print(f"[STATUS]: {payload}")
+                self.music.stop()
 
+        self.music.stop()
         if pending.strip() and not self._interrupted:
             await self._speak_or_barge(pending.strip())
 
@@ -129,6 +142,13 @@ class VoiceWrapper:
 
         if not self.speaker.enabled:
             print(f"[WARN]: {self.speaker.describe_disabled_reason()}")
+
+        if self.music.needs_download:
+            status("Downloading Trap Queen (first run only)...")
+            await self.music.ensure_ready()
+        music_disabled_reason = self.music.describe_disabled_reason()
+        if music_disabled_reason:
+            print(f"[WARN]: {music_disabled_reason}")
 
         self.recorder.start()
         try:
@@ -149,17 +169,27 @@ class VoiceWrapper:
                         print(f"\nContinue this conversation in text: claude --resume {claude.session_id}")
         finally:
             self.speaker.stop()
+            self.music.stop()
             self.recorder.stop()
 
 
-async def main() -> None:
-    wrapper = VoiceWrapper()
+async def main(fetty: bool = False) -> None:
+    wrapper = VoiceWrapper(fetty=fetty)
     await wrapper.run()
 
 
 def cli() -> None:
+    parser = argparse.ArgumentParser(
+        prog="claudio", description="Voice interface for Claude Code"
+    )
+    parser.add_argument(
+        "--fetty",
+        action="store_true",
+        help="play Fetty Wap while Claude works (requires yt-dlp)",
+    )
+    args = parser.parse_args()
     try:
-        asyncio.run(main())
+        asyncio.run(main(fetty=args.fetty))
     except KeyboardInterrupt:
         print("\nBye.")
         sys.exit(0)

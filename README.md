@@ -23,6 +23,7 @@ Mic → faster-whisper (local STT) → Claude Code (Agent SDK) → text processo
   - **macOS:** `brew install portaudio ffmpeg mpv`
   - **Linux:** `apt install portaudio19-dev ffmpeg mpv`
   - **Windows:** `choco install ffmpeg mpv`
+- `yt-dlp` (optional, only for `--fetty`): `pip install yt-dlp`
 
 ## Setup
 
@@ -64,6 +65,25 @@ voice layer speaks a cleaned-up version (markdown stripped, paths spoken as
   immediately listening.
 - **Permissions:** when Claude Code wants to run a tool (edit a file, run a
   command), the request is read aloud; say "yes" / "no" to approve or deny.
+- **--fetty:** background Fetty Wap while Claude works; stops the instant
+  Claude speaks.
+
+## The --fetty flag
+
+When Claude is thinking (running tools, editing files, processing), there's
+silence. Pass `--fetty` to play Fetty Wap in the background while Claude
+works — "Trap Queen", looped, at low volume. Music stops the moment Claude
+starts responding.
+
+```bash
+uv run claudio --fetty
+```
+
+The track is downloaded automatically on first use via
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) and cached at
+`~/.cache/claudio/music/`. Requires `pip install yt-dlp` — without it (or
+without mpv/ffplay), claudio prints a warning and runs normally, just without
+the music.
 
 ## Configuration
 
